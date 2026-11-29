@@ -1827,15 +1827,16 @@ class TestCoordinatorConnection:
         """Passive reconciliation should run a serialized position read."""
         coordinator = AdjustableBedCoordinator(hass, mock_config_entry)
         coordinator._disable_angle_sensing = False
+        coordinator._disconnect_after_command = False
         coordinator._passive_position_reconciliation_interval_s = 120.0
 
-        controller = MagicMock()
-        controller.prepare_for_position_read = AsyncMock()
-        controller.read_positions = AsyncMock()
+        controller = make_controller_mock(read_positions=AsyncMock())
         coordinator._controller = controller
 
-        async def _execute_query(query_fn, cancel_running=False, skip_disconnect=False):
-            del cancel_running, skip_disconnect
+        async def _execute_query(query_fn, *, skip_disconnect, run_if, preserve_idle_deadline):
+            assert skip_disconnect
+            assert not preserve_idle_deadline
+            assert run_if()
             return await query_fn(controller)
 
         with patch.object(

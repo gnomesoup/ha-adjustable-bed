@@ -2581,8 +2581,10 @@ class CoordinatorConnectionMixin:
             raise cancelled
         return True
 
-    def _reset_disconnect_timer(self: AdjustableBedCoordinator) -> None:
-        """Reset the disconnect timer."""
+    def _reset_disconnect_timer(
+        self: AdjustableBedCoordinator, *, handoff_delay: float | None = None
+    ) -> None:
+        """Reset the idle timer, optionally releasing an owned poll connection early."""
         if self._command_connection_holds:
             self._cancel_disconnect_timer()
             return
@@ -2601,7 +2603,7 @@ class CoordinatorConnectionMixin:
             # A recovered link keeps the window the last command opened.
             delay = max(0.0, self._idle_deadline - now)
         else:
-            delay = self._idle_disconnect_delay()
+            delay = self._idle_disconnect_delay() if handoff_delay is None else handoff_delay
             self._idle_deadline = now + delay
         _LOGGER.debug(
             "Setting idle disconnect timer for %s (%.1f seconds)",

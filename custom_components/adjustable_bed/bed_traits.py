@@ -395,7 +395,7 @@ _BED_TRAITS: Final[dict[str, BedTraits]] = {
         },
     ),
     BED_TYPE_SIMMONS: _NO_ANGLES,
-    BED_TYPE_SLEEP_NUMBER: _PERCENT_FEEDBACK_SCOPED,
+    BED_TYPE_SLEEP_NUMBER: replace(_PERCENT_FEEDBACK_SCOPED, passive_position_reconciliation=True),
     # MCR exposes positions only for actuators foundation discovery proves.
     BED_TYPE_SLEEP_NUMBER_MCR: BedTraits(
         position_feedback=True, percentage_positions=True, persistent_connection=True

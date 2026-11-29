@@ -104,6 +104,7 @@ _BED_PRESENCE_POLL_TTL_SECONDS = 5.0
 _SLEEP_NUMBER_MIN_POSITION = 0
 _SLEEP_NUMBER_MAX_POSITION = 100
 # SleepIQ FuzionFlexFitCapability waits one second between movement checks.
+_PASSIVE_STATE_REFRESH_INTERVAL_SECONDS = 300.0  # Home Assistant policy, not BLE timing.
 _MOVEMENT_POLL_INTERVAL_SECONDS = 1.0
 _MICRO_MOVEMENT_POLL_INTERVAL_SECONDS = 0.333
 _HOMING_POLL_INTERVAL_SECONDS = 0.3
@@ -1079,6 +1080,29 @@ class SleepNumberController(BedController, SleepNumberActions):
     async def read_non_notifying_positions(self) -> None:
         """Sleep Number uses request/response reads rather than streaming positions."""
         await self.read_positions()
+
+    @property
+    def passive_state_refresh_interval(self) -> float:
+        """Return the idle readback cadence for Fuzion."""
+        return _PASSIVE_STATE_REFRESH_INTERVAL_SECONDS
+
+    async def async_refresh_passive_state(self) -> None:
+        """Read supported comfort state and publish measured positions."""
+        for side in self._feature_sides:
+            if self._frosty_states[side].present or self._heidi_states[side].present:
+                await self.read_thermal_state_for_side(side)
+            if self._footwarming_states[side].present:
+                await self.read_footwarming_state_for_side(side)
+
+        if self._coordinator.disable_angle_sensing:
+            return
+        if self._coordinator.passive_refresh_uses_logical_sides:
+            for side in self._feature_sides:
+                with self.side_scope(side):
+                    await self.read_positions()
+        else:
+            # A two-address pair's parent side does not select its wire side.
+            await self.read_positions()
 
     async def set_motor_position(self, motor: str, position: int) -> None:
         """Set a motor target position on the selected side."""

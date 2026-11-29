@@ -519,6 +519,12 @@ class AdjustableBedCoordinator(
         self._diagnostic_advertisement_task: asyncio.Task[None] | None = None
         self._passive_position_reconciliation_interval_s: float | None = None
         self._passive_position_reconciliation_task: asyncio.Task[None] | None = None
+        self._passive_state_refresh_supported = False
+        self._passive_refresh_connect_task: asyncio.Task[object] | None = None
+        self._passive_refresh_guard: (
+            Callable[[], contextlib.AbstractAsyncContextManager[bool]] | None
+        ) = None
+        self.passive_refresh_uses_logical_sides = False
         self._position_hydration_task: asyncio.Task[None] | None = None
         self._position_hydration_running = False
         self._position_hydration_pause_count = 0
@@ -2229,12 +2235,6 @@ class AdjustableBedCoordinator(
                 controller_before_prepare is not None
                 and controller_before_prepare.requires_disconnected_transport is True
             )
-            if not preserve_idle_deadline:
-                if link_read:
-                    self._cancel_disconnect_timer()
-                else:
-                    self._hold_link_for_command()
-
             cancelled_while_waiting = (
                 cancel_event.is_set()
                 or (legacy_exclusive and self._cancel_counter > entry_cancel_count)
@@ -2243,24 +2243,20 @@ class AdjustableBedCoordinator(
             )
             if preemptible and cancelled_while_waiting:
                 _LOGGER.debug("Controller %s cancelled while waiting for lock", operation_name)
-                if (
-                    not preserve_idle_deadline
-                    and self._client is not None
-                    and self._client.is_connected
-                ):
-                    self._reset_disconnect_timer()
                 if raise_on_lock_cancel:
                     raise asyncio.CancelledError
                 return None
+            if run_if is not None and not run_if():
+                _LOGGER.debug("Skipping controller %s: operation is no longer needed", operation_name)
+                return None
 
+            if not preserve_idle_deadline:
+                if link_read:
+                    self._cancel_disconnect_timer()
+                else:
+                    self._hold_link_for_command()
             try:
                 cancel_event.clear()
-                if run_if is not None and not run_if():
-                    _LOGGER.debug(
-                        "Skipping controller %s: operation is no longer needed",
-                        operation_name,
-                    )
-                    return None
                 if preserve_idle_deadline:
                     # A live diagnostic read must not wait on connect/auth work
                     # that could reopen a link after the idle deadline expires.

@@ -62,6 +62,7 @@ from .const import (
     SIDE_LEFT,
     SIDE_RIGHT,
 )
+from .coordinator import AdjustableBedCoordinator
 from .entity_runtime import ControllerCommand, EntityRuntime, EntityRuntimeView
 from .paired_devices import child_device_info
 from .paired_topology import (
@@ -80,8 +81,6 @@ from .position_seek import SeekOutcome, SeekResult
 
 if TYPE_CHECKING:
     from bleak import BleakClient
-
-    from .coordinator import AdjustableBedCoordinator
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -139,6 +138,12 @@ class PairedBedCoordinator:
         self.hold_windows = HoldWindows()
         self._lanes, self._sequential = self._build_topologies()
         self._connection_mode = raw_mode
+        self._active_passive_reads: dict[str, AdjustableBedCoordinator] = {}
+        for side, child in self._children.items():
+            if isinstance(child, AdjustableBedCoordinator):
+                child.set_passive_refresh_guard(
+                    lambda side=side, child=child: self._passive_read_lane(side, child)
+                )
         self._connection_state_callbacks: set[Callable[[bool], None]] = set()
         self._child_unsubs: list[Callable[[], None]] = []
         self._wire_child_connection_callbacks()
@@ -209,6 +214,41 @@ class PairedBedCoordinator:
             for _, child in targets:
                 await stack.enter_async_context(child.async_command_operation_guard())
             yield
+
+    @contextlib.asynccontextmanager
+    async def _passive_read_lane(
+        self, side: str, child: AdjustableBedCoordinator
+    ) -> AsyncIterator[bool]:
+        """Skip busy lanes, and never displace an existing sequential peer link."""
+        mode = self.connection_mode
+        sequential = self._sequential if mode == PAIR_CONNECTION_MODE_SEQUENTIAL else None
+        lane = sequential.command_lock if sequential is not None else self._lanes.side_locks[side]
+        if lane.locked() or self._connection_mode_transition_lock.locked():
+            yield False
+            return
+        async with lane:
+            if self.connection_mode != mode or (
+                sequential is not None
+                and any(
+                    peer is not child
+                    and (peer.is_connected or getattr(peer, "is_connecting", False) is True)
+                    for peer in self._children.values()
+                )
+            ):
+                yield False
+                return
+            self._active_passive_reads[side] = child
+            try:
+                yield True
+            finally:
+                self._active_passive_reads.pop(side, None)
+
+    def _preempt_passive_reads(self, targets: Collection[PairTarget]) -> None:
+        """Cancel low-priority wire work before a user operation takes the lane."""
+        sides = {side for side, _ in targets}
+        for side, child in self._active_passive_reads.items():
+            if self.connection_mode == PAIR_CONNECTION_MODE_SEQUENTIAL or side in sides:
+                child.request_command_cancel()
 
     async def async_remove_child(self, side: str) -> None:
         """Drop a side whose standalone entry could not be absorbed safely."""
@@ -468,6 +508,7 @@ class PairedBedCoordinator:
             return
         if not admission.stop_epochs_match(targets, expected_stop_epochs):
             return
+        self._preempt_passive_reads(targets)
 
         # Preempt: invalidate any OLDER movement still queued on a lane AND
         # cancel the in-flight command on THIS command's own target sides, so a
@@ -553,6 +594,7 @@ class PairedBedCoordinator:
         self, targets: Collection[PairTarget], resources: Collection[str] | None = None
     ) -> None:
         """Release the command owner before STOP waits for a connection lane."""
+        self._preempt_passive_reads(targets)
         if self.connection_mode == PAIR_CONNECTION_MODE_SEQUENTIAL and any(
             getattr(child.capability_controller, "reconnect_for_explicit_stop", False) is True
             for _side, child in targets
@@ -1177,6 +1219,7 @@ class SingleAddressPairedCoordinator(PairedBedCoordinator):
         inner: AdjustableBedCoordinator,
     ) -> None:
         self._single_inner = inner
+        self._single_inner.passive_refresh_uses_logical_sides = True
         self._single_native_both = entry.data.get(CONF_BED_TYPE) not in {BED_TYPE_SLEEP_NUMBER, BED_TYPE_MOTOMOTION}
         if entry.data.get(CONF_BED_TYPE) == BED_TYPE_GMMOTOR:
             from .beds.gmmotor.profiles import load_profile
@@ -1240,7 +1283,10 @@ class SingleAddressPairedCoordinator(PairedBedCoordinator):
             if task is not None and not task.done():
                 task.cancel()
             return
-        if self._single_inner.bed_type != BED_TYPE_SLEEP_NUMBER:
+        if (
+            self._single_inner.bed_type != BED_TYPE_SLEEP_NUMBER
+            or self._single_inner.passive_refresh_connection_active
+        ):
             return
         self._schedule_single_position_hydration()
 

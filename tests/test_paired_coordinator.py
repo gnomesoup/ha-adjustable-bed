@@ -1176,6 +1176,8 @@ class TestSideProxy:
 class SingleAddressInner(SchedulerSurface):
     """One physical coordinator double used by the Phase 3 routing tests."""
 
+    passive_refresh_connection_active = False
+
     def hold_command_connection(self):
         return contextlib.nullcontext()
 

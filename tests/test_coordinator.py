@@ -514,8 +514,14 @@ class TestSleepNumberAuthentication:
         mock_bleak_client.read_gatt_char.side_effect = read
         coordinator = AdjustableBedCoordinator(hass, mock_config_entry)
         coordinator._max_retries = 2
+        real_sleep = asyncio.sleep
+
+        async def skip_short_waits(delay):
+            # Speed up pairing retries, not the background polling interval.
+            await real_sleep(delay if delay >= 300 else 0)
+
         with (
-            patch("custom_components.adjustable_bed.coordinator.asyncio.sleep", new=AsyncMock()),
+            patch("custom_components.adjustable_bed.coordinator.asyncio.sleep", skip_short_waits),
             patch(
                 "custom_components.adjustable_bed.coordinator_bonds.create_pairing_required_issue",
                 new_callable=AsyncMock,

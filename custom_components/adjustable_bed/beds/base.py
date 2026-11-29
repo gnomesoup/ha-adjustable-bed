@@ -406,6 +406,15 @@ class BedController(GattWriter):
         return None
 
     @property
+    def passive_state_refresh_interval(self) -> float | None:
+        """Return an optional idle cadence for controller-owned state readback."""
+        return None
+
+    async def async_refresh_passive_state(self) -> None:
+        """Refresh state, including any applicable positions, under the query lock."""
+        return None
+
+    @property
     def diagnostic_poll_interval(self) -> float | None:
         """Optional diagnostic refresh cadence on an already live connection.
 

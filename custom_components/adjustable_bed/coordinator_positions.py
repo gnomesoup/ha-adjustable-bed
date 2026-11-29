@@ -8,7 +8,9 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
+import math
 import time
 from collections.abc import Callable, Collection, Coroutine
 from datetime import UTC, datetime
@@ -228,7 +230,11 @@ class CoordinatorPositionsMixin:
         session also refreshes last-known values in case another controller
         moved the bed while Home Assistant had released the link.
         """
-        if self._disable_angle_sensing or self._position_hydration_pause_count:
+        if (
+            self._disable_angle_sensing
+            or self._position_hydration_pause_count
+            or self.passive_refresh_connection_active
+        ):
             return
         # Its retry window would hold a recovered link past the idle window;
         # the next command reads positions instead.
@@ -329,32 +335,55 @@ class CoordinatorPositionsMixin:
         if self._client is not None and self._client.is_connected:
             self._schedule_position_hydration()
 
+    def set_passive_refresh_guard(
+        self: AdjustableBedCoordinator,
+        guard: Callable[[], contextlib.AbstractAsyncContextManager[bool]],
+    ) -> None:
+        """Use the parent pair's physical link arbitration for background reads."""
+        self._passive_refresh_guard = guard
+
+    @property
+    def passive_refresh_connection_active(self: AdjustableBedCoordinator) -> bool:
+        """Whether the current task established this link for an idle state read."""
+        return (
+            self._passive_refresh_connect_task is not None
+            and self._passive_refresh_connect_task is asyncio.current_task()
+            and self._connection_creator_task is self._passive_refresh_connect_task
+        )
+
     def _resolve_passive_position_reconciliation_interval(
-        self: AdjustableBedCoordinator, requested_interval_s: float | None
+        self: AdjustableBedCoordinator,
+        requested_interval_s: float | None,
+        state_interval_s: float | None = None,
     ) -> float | None:
         """Return the safe passive reconciliation interval for this entry."""
-        if self._disable_angle_sensing:
-            return None
         if not self._passive_position_reconciliation_enabled:
             return None
         if self._disconnect_after_operation_enabled():
             # Polling would take the link back from the physical remote while idle.
             return None
-        if requested_interval_s is None or requested_interval_s <= 0:
+        # A state refresh owns its entire pass, including any position work.
+        interval = state_interval_s
+        if interval is None and not self._disable_angle_sensing:
+            interval = requested_interval_s
+        if interval is None or not math.isfinite(interval) or interval <= 0:
             return None
 
         minimum_interval_s = float(self._idle_disconnect_seconds) + (
             _PASSIVE_POSITION_RECONCILIATION_IDLE_MARGIN
         )
-        return max(float(requested_interval_s), minimum_interval_s)
+        return max(interval, minimum_interval_s)
 
     def _refresh_passive_position_reconciliation_schedule(self: AdjustableBedCoordinator) -> None:
-        """Start or stop passive position reconciliation based on controller support."""
-        requested_interval_s: float | None = None
-        if self._controller is not None:
-            requested_interval_s = self._controller.passive_position_reconciliation_interval
-
-        interval_s = self._resolve_passive_position_reconciliation_interval(requested_interval_s)
+        """Start or stop idle readback according to the connected controller."""
+        controller = self._controller
+        state_interval = controller.passive_state_refresh_interval if controller else None
+        # Keep this information across ordinary disconnects to permit a cold poll.
+        self._passive_state_refresh_supported = state_interval is not None
+        interval_s = self._resolve_passive_position_reconciliation_interval(
+            controller.passive_position_reconciliation_interval if controller else None,
+            state_interval,
+        )
         current_task = self._passive_position_reconciliation_task
         if (
             interval_s == self._passive_position_reconciliation_interval_s
@@ -369,7 +398,7 @@ class CoordinatorPositionsMixin:
             return
 
         _LOGGER.debug(
-            "Starting passive position reconciliation for %s every %.0fs",
+            "Starting passive bed state reconciliation for %s every %.0fs",
             self._address,
             interval_s,
         )
@@ -386,7 +415,7 @@ class CoordinatorPositionsMixin:
             self._passive_position_reconciliation_task = None
 
     async def _async_passive_position_reconciliation_loop(self: AdjustableBedCoordinator) -> None:
-        """Periodically reconcile positions so external remote moves do not stay stale."""
+        """Periodically read back changes made outside Home Assistant."""
         try:
             while True:
                 interval_s = self._passive_position_reconciliation_interval_s
@@ -398,42 +427,99 @@ class CoordinatorPositionsMixin:
         except asyncio.CancelledError:
             return
 
+    def _can_refresh_passively(self: AdjustableBedCoordinator) -> bool:
+        """Do not contend with command demand, hydration or support capture."""
+        hydration = self._position_hydration_task
+        return not (
+            self._shutting_down
+            or self._connecting
+            or self._command_needs_link()
+            or self._position_hydration_running
+            or (hydration is not None and not hydration.done())
+            or self._position_hydration_pause_count
+            or self._diagnostic_poll_task is not None
+            or self._pairing_transfer_active
+        )
+
     async def async_reconcile_positions(self: AdjustableBedCoordinator) -> None:
-        """Perform a low-frequency passive position refresh when the coordinator is idle."""
+        """Perform one preemptible idle read, preserving any existing link deadline."""
         if (
-            self._disable_angle_sensing
-            or self._passive_position_reconciliation_interval_s is None
+            self._passive_position_reconciliation_interval_s is None
             or self._disconnect_after_operation_enabled()
+            or (self._disable_angle_sensing and not self._passive_state_refresh_supported)
+            or self._command_lock.locked()
+            or not self._can_refresh_passively()
         ):
             return
 
-        if self._connecting or self._command_lock.locked():
-            _LOGGER.debug(
-                "Skipping passive position reconciliation for %s because the coordinator is busy",
-                self._address,
-            )
-            return
+        controller = self._controller
+        was_connected = self.is_connected
+        generation = self._position_connection_generation
+        cancel_epoch = self._cancel_counter
+        poll_task = asyncio.current_task()
+        cold_state_poll = not was_connected and self._passive_state_refresh_supported
+
+        def available() -> bool:
+            if not self._can_refresh_passively() or self._cancel_counter != cancel_epoch:
+                return False
+            if self._position_connection_generation != generation:
+                return False
+            if was_connected:
+                return self.is_connected and self._controller is controller and self._link_ready
+            if self.is_connected:
+                return False
+            if cold_state_poll:
+                self._passive_refresh_connect_task = poll_task
+            return True
+
+        async def read(current: BedController) -> None:
+            if cold_state_poll and self._connection_creator_task is not poll_task:
+                # A user or recovery established a link before our connect obtained it.
+                return
+            if current.passive_state_refresh_interval is not None:
+                await current.async_refresh_passive_state()
+            elif not self._disable_angle_sensing:
+                await current.prepare_for_position_read()
+                await current.read_positions(self._motor_count)
+
+        async def run_query() -> None:
+            try:
+                await self.async_execute_controller_query(
+                    read,
+                    skip_disconnect=True,
+                    run_if=available,
+                    preserve_idle_deadline=was_connected,
+                )
+            finally:
+                if cold_state_poll and self._passive_refresh_connect_task is poll_task:
+                    owns_link = self.passive_refresh_connection_active
+                    self._passive_refresh_connect_task = None
+                    # No await between checking demand and arming the short handoff.
+                    # The operation has released its lock and finished its timer cleanup.
+                    if (
+                        owns_link
+                        and self.is_connected
+                        and self._disconnect_timer is not None
+                        and self._cancel_counter == cancel_epoch
+                        and not self._shutting_down
+                        and not self._command_needs_link()
+                    ):
+                        self._reset_disconnect_timer(handoff_delay=1.0)
 
         try:
-            _LOGGER.debug("Running passive position reconciliation for %s", self._address)
-            await self.async_execute_controller_query(
-                self._async_execute_position_reconciliation_query,
-                cancel_running=False,
-            )
-            _LOGGER.debug("Passive position reconciliation completed for %s", self._address)
+            guard = self._passive_refresh_guard
+            if guard is None:
+                await run_query()
+            else:
+                async with guard() as allowed:
+                    if allowed:
+                        await run_query()
         except asyncio.CancelledError:
-            raise
+            if poll_task is not None and poll_task.cancelling():
+                raise
+            _LOGGER.debug("Passive bed state reconciliation preempted for %s", self._address)
         except Exception as err:
-            _LOGGER.debug(
-                "Passive position reconciliation failed for %s: %s",
-                self._address,
-                err,
-            )
-
-    async def _async_execute_position_reconciliation_query(self: AdjustableBedCoordinator, controller: BedController) -> None:
-        """Run a serialized passive position reconciliation read."""
-        await controller.prepare_for_position_read()
-        await controller.read_positions(self._motor_count)
+            _LOGGER.debug("Passive bed state reconciliation failed for %s: %s", self._address, err)
 
     async def _async_read_positions(
         self: AdjustableBedCoordinator, controller: BedController | None = None
