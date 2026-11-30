@@ -23,7 +23,7 @@ from homeassistant.core import HomeAssistant, callback
 from .bed_traits import bed_type_has_position_feedback
 from .beds.entity_specs import ControllerNumberSpec, PositionNumberSpec
 from .beds.octo.runtime import octo_controls_locked
-from .beds.sleep_number.comfort import Module, comfort_timer_durations
+from .beds.sleep_number.comfort import Module, nearest_comfort_duration
 from .beds.sleep_number.controller import SleepNumberController
 from .beds.sleep_number.state_keys import CORE_CLIMATE, FOOT_WARMER
 from .card import (
@@ -1157,7 +1157,7 @@ class AdjustableBedSleepNumberComfortTimerNumber(AdjustableBedEntity, NumberEnti
             NumberEntityDescription(
                 key=f"{key}_{side}", translation_key=f"{key}_{side}", icon="mdi:timer",
                 native_min_value=minimum, native_max_value=maximum, native_step=30,
-                native_unit_of_measurement=UnitOfTime.MINUTES, mode=NumberMode.BOX,
+                native_unit_of_measurement=UnitOfTime.MINUTES, mode=NumberMode.SLIDER,
                 device_class=NumberDeviceClass.DURATION,
             ),
             side,
@@ -1231,9 +1231,11 @@ class AdjustableBedSleepNumberComfortTimerNumber(AdjustableBedEntity, NumberEnti
     async def async_set_native_value(self, value: float) -> None:
         if not isfinite(value) or int(value) != value:
             raise invalid("option_unavailable")
-        minutes = int(value)
-        if minutes not in comfort_timer_durations(self._module):
+        if not self.native_min_value <= value <= self.native_max_value:
             raise invalid("option_unavailable")
+        # The slider has regular steps, but the bed's verified durations do not.
+        # Only an explicit zero (Core Climate) should turn the module off.
+        minutes = nearest_comfort_duration(self._module, int(value)) if value else 0
 
         async def set_duration(controller: BedController) -> None:
             if not isinstance(controller, SleepNumberController):

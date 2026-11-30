@@ -18,6 +18,12 @@ def comfort_timer_durations(module: Module) -> tuple[int, ...]:
     return FOOTWARMING_TIMER_DURATIONS
 
 
+def nearest_comfort_duration(module: Module, minutes: int) -> int:
+    """Round to a verified positive duration, preferring the shorter one on ties."""
+    durations = (duration for duration in comfort_timer_durations(module) if duration > 0)
+    return min(durations, key=lambda duration: (abs(duration - minutes), duration))
+
+
 @dataclass(slots=True)
 class ComfortModuleState:
     """One side/module observation and optional staged duration."""

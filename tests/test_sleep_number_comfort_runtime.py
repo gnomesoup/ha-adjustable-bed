@@ -3,6 +3,8 @@
 from unittest.mock import AsyncMock, MagicMock, Mock
 
 import pytest
+from homeassistant.components.number import NumberMode
+from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.entity import Entity
 
 from custom_components.adjustable_bed.beds.sleep_number.comfort import (
@@ -102,6 +104,42 @@ async def test_active_level_edit_does_not_restart_at_zero() -> None:
         await controller.set_comfort_mode_for_side("core_climate", "left", "heating_high")
 
     controller._send_heidi_mode_for_side.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    ("module", "minimum", "maximum", "selected", "expected"),
+    [
+        ("core_climate", 0, 600, 0, 0),
+        ("core_climate", 0, 600, 90, 60),
+        ("foot_warmer", 30, 360, 91, 120),
+        ("foot_warmer", 30, 360, 360, 360),
+        ("foot_warmer", 30, 360, 0, None),
+        ("core_climate", 0, 600, 630, None),
+    ],
+)
+async def test_timer_slider_writes_supported_durations(module, minimum, maximum, selected, expected):
+    runtime = MagicMock()
+    runtime.controller_side = None
+    controller = SleepNumberController(runtime)
+    controller.set_comfort_timer_for_side = AsyncMock()
+
+    async def execute(command):
+        await command(controller)
+
+    runtime.async_execute_controller_command = AsyncMock(side_effect=execute)
+    timer = AdjustableBedSleepNumberComfortTimerNumber(
+        runtime, module, "left", f"{module}_timer", minimum, maximum
+    )
+
+    assert timer.mode == NumberMode.SLIDER
+    assert timer.native_step == 30
+    if expected is None:
+        with pytest.raises(ServiceValidationError):
+            await timer.async_set_native_value(selected)
+        runtime.async_execute_controller_command.assert_not_awaited()
+    else:
+        await timer.async_set_native_value(selected)
+        controller.set_comfort_timer_for_side.assert_awaited_once_with(module, "left", expected)
 
 
 def test_number_publishes_countdown_to_zero_without_bluetooth(monkeypatch) -> None:

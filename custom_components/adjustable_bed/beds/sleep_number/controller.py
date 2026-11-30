@@ -78,6 +78,7 @@ from .comfort import (
     FOOTWARMING_TIMER_DURATIONS,
     THERMAL_TIMER_DURATIONS,
     comfort_timer_durations,
+    nearest_comfort_duration,
 )
 from .comfort import Module as ComfortModule
 from .commands import (
@@ -1504,9 +1505,7 @@ class SleepNumberController(BedController, SleepNumberActions):
             return state.staged_minutes or (240 if module == "core_climate" else 120)
         if remaining <= 0:
             raise ValueError("Cannot change the level with no time remaining; set a new timer first")
-        # Zero is an Off command, not a valid duration for an active level.
-        durations = (minutes for minutes in comfort_timer_durations(module) if minutes > 0)
-        return min(durations, key=lambda minutes: (abs(minutes - remaining), minutes))
+        return nearest_comfort_duration(module, remaining)
 
     async def set_footwarming_preset(self, preset: str) -> None:
         """Set the footwarming level for the configured side.

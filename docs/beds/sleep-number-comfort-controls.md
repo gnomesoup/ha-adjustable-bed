@@ -6,11 +6,13 @@ SleepIQ, but do not require the cloud integration. Controls appear only for supp
 modules and sides. Sleep Number MCR is unchanged.
 
 - **Core Climate** is a selector for Off and the available heating and cooling levels.
-  Cooling-only hardware does not offer heating. Heidi also offers Boost.
+  Cooling-only hardware does not offer heating. Heidi also offers Boost, a separate
+  high-cooling mode (`cooling_push_high`), not the regular High cooling setting
+  (`cooling_pull_high`). Boost uses the same Core Climate Timer.
 - **Foot Warmer** is a selector for Off, Low, Medium, and High.
-- **Core Climate Timer** and **Foot Warmer Timer** are numbers in minutes. Editing a
-  running timer changes its remaining duration. Editing a timer while Off prepares the
-  next run without turning the module on.
+- **Core Climate Timer** and **Foot Warmer Timer** are number sliders in minutes.
+  Editing a running timer changes its remaining duration. Editing a timer while Off
+  prepares the next run without turning the module on.
 
 The countdown updates once a minute using the last successful read or acknowledged
 write. A tick does not open Bluetooth. The next successful read corrects the countdown
@@ -18,14 +20,14 @@ if the setting changed in SleepIQ or on the remote. At estimated zero, the selec
 keeps the last reported mode until a read or an acknowledged Off command confirms it.
 See [idle refresh][idle-refresh] to enable syncing after external changes.
 
-Timer numbers show the remaining minutes even when that value is not a supported
-setting. The editable Bluetooth durations are the existing bed-supported presets: 30 or
-60 minutes, then whole hours up to 10 hours for Core Climate and 6 hours for Foot
-Warmer. Core Climate also accepts 0 to turn it off or clear a staged duration. An edit
-outside those values is rejected. When you change levels during a run, the remaining
-time is rounded to the nearest supported positive duration, with ties rounded down. For
-example, 29 minutes becomes 30 and 45 becomes 30. This may shorten or extend the run. If
-the bed reports zero remaining, a level change won't restart it; set a new timer first.
+Timer sliders still report the exact remaining minutes. The sliders adjust in 30-minute
+steps, but Bluetooth accepts the existing presets: 30 or 60 minutes, then whole hours up
+to 10 hours for Core Climate and 6 hours for Foot Warmer. A slider edit rounds to the
+nearest supported duration, with ties rounded down. Selecting 0 on Core Climate turns it
+off or clears a staged duration. When you change levels during a run, the remaining time
+rounds to the nearest supported positive duration the same way. For example, 29 minutes
+becomes 30 and 45 becomes 30. This may shorten or extend the run. If the bed reports
+zero remaining, a level change won't restart it; set a new timer first.
 
 ## Upgrade and rollback
 
