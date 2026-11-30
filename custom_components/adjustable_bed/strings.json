@@ -5878,6 +5878,24 @@
       "sleep_number_setting_right": {
         "name": "Sleep Number setting right"
       },
+      "core_climate_timer": {
+        "name": "Core climate timer"
+      },
+      "core_climate_timer_left": {
+        "name": "Left core climate timer"
+      },
+      "core_climate_timer_right": {
+        "name": "Right core climate timer"
+      },
+      "foot_warmer_timer": {
+        "name": "Foot warmer timer"
+      },
+      "foot_warmer_timer_left": {
+        "name": "Left foot warmer timer"
+      },
+      "foot_warmer_timer_right": {
+        "name": "Right foot warmer timer"
+      },
       "back_position_left": {
         "name": "Left back position"
       },
@@ -6290,6 +6308,72 @@
       },
       "footwarming_timer_right": {
         "name": "Footwarming timer right"
+      },
+      "core_climate": {
+        "name": "Core climate",
+        "state": {
+          "off": "Off",
+          "heating_low": "Heating low",
+          "heating_medium": "Heating medium",
+          "heating_high": "Heating high",
+          "cooling_low": "Cooling low",
+          "cooling_medium": "Cooling medium",
+          "cooling_high": "Cooling high",
+          "boost": "Boost"
+        }
+      },
+      "core_climate_left": {
+        "name": "Left core climate",
+        "state": {
+          "off": "Off",
+          "heating_low": "Heating low",
+          "heating_medium": "Heating medium",
+          "heating_high": "Heating high",
+          "cooling_low": "Cooling low",
+          "cooling_medium": "Cooling medium",
+          "cooling_high": "Cooling high",
+          "boost": "Boost"
+        }
+      },
+      "core_climate_right": {
+        "name": "Right core climate",
+        "state": {
+          "off": "Off",
+          "heating_low": "Heating low",
+          "heating_medium": "Heating medium",
+          "heating_high": "Heating high",
+          "cooling_low": "Cooling low",
+          "cooling_medium": "Cooling medium",
+          "cooling_high": "Cooling high",
+          "boost": "Boost"
+        }
+      },
+      "foot_warmer": {
+        "name": "Foot warmer",
+        "state": {
+          "off": "Off",
+          "low": "Low",
+          "medium": "Medium",
+          "high": "High"
+        }
+      },
+      "foot_warmer_left": {
+        "name": "Left foot warmer",
+        "state": {
+          "off": "Off",
+          "low": "Low",
+          "medium": "Medium",
+          "high": "High"
+        }
+      },
+      "foot_warmer_right": {
+        "name": "Right foot warmer",
+        "state": {
+          "off": "Off",
+          "low": "Low",
+          "medium": "Medium",
+          "high": "High"
+        }
       },
       "foundation_preset": {
         "name": "Foundation preset"

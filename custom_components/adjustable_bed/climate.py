@@ -16,6 +16,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform, UnitOfTemperature
 from homeassistant.core import HomeAssistant, callback
 
+from .beds.sleep_number.controller import SleepNumberController
 from .card import CARD_CLIMATE
 from .controller_state import AnyStateKey, ControllerState, StateKey, sided
 from .entity import AdjustableBedEntity
@@ -186,7 +187,7 @@ def _climate_entities_for(
 ) -> list[AdjustableBedClimate]:
     """Build climate entities for a single (child or standalone) coordinator."""
     controller = coordinator.capability_controller
-    if controller is None:
+    if controller is None or isinstance(controller, SleepNumberController):
         return []
 
     entities: list[AdjustableBedClimate] = []

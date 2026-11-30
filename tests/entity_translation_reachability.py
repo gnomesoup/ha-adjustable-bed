@@ -289,6 +289,8 @@ def required_keys(
             )
         ),
         "select": _description_keys((MASSAGE_TIMER_DESCRIPTION,))
+        | {f"{key}_{side}" for key in ("core_climate", "foot_warmer") for side in sides}
+        | {"core_climate", "foot_warmer"}
         | _native_side_keys(
             (
                 THERMAL_TIMER_LEFT_DESCRIPTION,
@@ -301,6 +303,8 @@ def required_keys(
         ),
         "cover": _description_keys(COVER_DESCRIPTIONS),
         "number": _description_keys((*NUMBER_DESCRIPTIONS, *MASSAGE_NUMBER_DESCRIPTIONS))
+        | {f"{key}_{side}" for key in ("core_climate_timer", "foot_warmer_timer") for side in sides}
+        | {"core_climate_timer", "foot_warmer_timer"}
         | _native_side_keys(
             (SLEEP_NUMBER_SETTING_LEFT_DESCRIPTION, SLEEP_NUMBER_SETTING_RIGHT_DESCRIPTION)
         ),

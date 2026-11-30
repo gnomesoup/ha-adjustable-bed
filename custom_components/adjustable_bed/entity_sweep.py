@@ -23,6 +23,7 @@ from homeassistant.helpers.entity import Entity
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.util.hass_dict import HassKey
 
+from .beds.sleep_number.controller import SleepNumberController
 from .const import CONF_SIDE, DOMAIN
 from .entity_retypes import async_retyped_entities_built
 from .entity_runtime import controller_side_scope
@@ -43,7 +44,9 @@ _LEDGERS: HassKey[dict[str, EntityLedger]] = HassKey(f"{DOMAIN}_entity_ledgers")
 
 
 def _retained_identities(
-    entry: ConfigEntry, coordinator: AdjustableBedCoordinator | PairedBedCoordinator
+    hass: HomeAssistant,
+    entry: ConfigEntry,
+    coordinator: AdjustableBedCoordinator | PairedBedCoordinator,
 ) -> frozenset[EntityIdentity] | None:
     """Return identities kept although unbuilt, or None while any capability is unknown."""
     if isinstance(coordinator, PairedBedCoordinator):
@@ -52,6 +55,7 @@ def _retained_identities(
         if not configured <= coordinator.children.keys():
             return None
     retained: set[EntityIdentity] = set()
+    registry = er.async_get(hass)
     for runtime in entity_runtimes(coordinator):
         with controller_side_scope(runtime):
             controller = runtime.capability_controller
@@ -61,7 +65,59 @@ def _retained_identities(
                 (domain, runtime.entity_unique_id(key))
                 for domain, key in controller.retained_entity_keys
             )
+            if isinstance(controller, SleepNumberController):
+                # A Fuzion replacement is a new registry identity, so the old
+                # entity can only be retired after that replacement exists.
+                # Keep this migration scoped to Fuzion, never MCR.
+                for old_domain, old_key, new_domain, new_keys in _SLEEP_NUMBER_REPLACEMENTS:
+                    old_unique_id = runtime.entity_unique_id(old_key)
+                    if not any(
+                        registry.async_get_entity_id(
+                            new_domain, DOMAIN, runtime.entity_unique_id(new_key)
+                        )
+                        is not None
+                        for new_key in new_keys
+                    ):
+                        retained.add((old_domain, old_unique_id))
     return frozenset(retained)
+
+
+# Legacy Fuzion entities stay registered until their replacement row has been
+# created. A disabled replacement still counts: it is an explicit user choice.
+_SLEEP_NUMBER_REPLACEMENTS = (
+    (
+        "climate",
+        "sleep_number_thermal_climate",
+        "select",
+        ("core_climate", "core_climate_left", "core_climate_right"),
+    ),
+    ("climate", "sleep_number_thermal_climate_left", "select", ("core_climate_left",)),
+    ("climate", "sleep_number_thermal_climate_right", "select", ("core_climate_right",)),
+    (
+        "climate",
+        "footwarming_climate",
+        "select",
+        ("foot_warmer", "foot_warmer_left", "foot_warmer_right"),
+    ),
+    ("climate", "footwarming_climate_left", "select", ("foot_warmer_left",)),
+    ("climate", "footwarming_climate_right", "select", ("foot_warmer_right",)),
+    (
+        "select",
+        "thermal_timer",
+        "number",
+        ("core_climate_timer", "core_climate_timer_left", "core_climate_timer_right"),
+    ),
+    ("select", "thermal_timer_left", "number", ("core_climate_timer_left",)),
+    ("select", "thermal_timer_right", "number", ("core_climate_timer_right",)),
+    (
+        "select",
+        "footwarming_timer",
+        "number",
+        ("foot_warmer_timer", "foot_warmer_timer_left", "foot_warmer_timer_right"),
+    ),
+    ("select", "footwarming_timer_left", "number", ("foot_warmer_timer_left",)),
+    ("select", "footwarming_timer_right", "number", ("foot_warmer_timer_right",)),
+)
 
 
 class EntityLedger:
@@ -119,7 +175,7 @@ class EntityLedger:
         # A platform that raised created nothing, which proves nothing.
         if platforms is None or not platforms <= self._finished:
             return
-        retained = _retained_identities(self._entry, self.coordinator)
+        retained = _retained_identities(self.hass, self._entry, self.coordinator)
         if retained is None:
             return
         built = frozenset[EntityIdentity]().union(*self._records.values())
@@ -201,7 +257,9 @@ class PlatformEntities:
 
 
 type PlatformSetup = Callable[[HomeAssistant, ConfigEntry, PlatformEntities], Awaitable[None]]
-type EntryPlatformSetup = Callable[[HomeAssistant, ConfigEntry, AddEntitiesCallback], Awaitable[None]]
+type EntryPlatformSetup = Callable[
+    [HomeAssistant, ConfigEntry, AddEntitiesCallback], Awaitable[None]
+]
 
 
 def records_entities(domain: Platform) -> Callable[[PlatformSetup], EntryPlatformSetup]:

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from asyncio import TimerHandle
 from collections.abc import Callable, Coroutine, Sequence
 from dataclasses import dataclass, replace
 from functools import partial
@@ -10,17 +11,21 @@ from math import isclose, isfinite
 from typing import TYPE_CHECKING, Any
 
 from homeassistant.components.number import (
+    NumberDeviceClass,
     NumberEntity,
     NumberEntityDescription,
     NumberMode,
 )
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import Platform
+from homeassistant.const import Platform, UnitOfTime
 from homeassistant.core import HomeAssistant, callback
 
 from .bed_traits import bed_type_has_position_feedback
 from .beds.entity_specs import ControllerNumberSpec, PositionNumberSpec
 from .beds.octo.runtime import octo_controls_locked
+from .beds.sleep_number.comfort import Module, comfort_timer_durations
+from .beds.sleep_number.controller import SleepNumberController
+from .beds.sleep_number.state_keys import CORE_CLIMATE, FOOT_WARMER
 from .card import (
     CARD_CLIMATE,
     CARD_FIRMNESS,
@@ -50,9 +55,13 @@ from .position_estimate_entities import async_setup_estimate_numbers
 from .runtime_data import entry_runtime
 from .state_keys import (
     FAN_LEVEL,
+    FOOTWARMING_REMAINING_TIME_MINUTES,
+    FOOTWARMING_TIMER_OPTION,
     LIGHT_LEVEL,
     SLEEP_NUMBER,
     SLEEP_NUMBER_SIDE,
+    THERMAL_REMAINING_TIME_MINUTES,
+    THERMAL_TIMER_OPTION,
     massage_intensity,
     massage_state_side,
 )
@@ -442,6 +451,19 @@ def _number_entities_for(hass: HomeAssistant, coordinator: EntityRuntime) -> lis
                 replace(FAN_LEVEL_DESCRIPTION, native_max_value=controller.fan_level_max),
             )
         )
+
+    if isinstance(controller, SleepNumberController):
+        modules: tuple[tuple[Module, tuple[str, ...], str, int, int], ...] = (
+            ("core_climate", controller.thermal_climate_sides, "core_climate_timer", 0, 600),
+            ("foot_warmer", controller.footwarming_climate_sides, "foot_warmer_timer", 30, 360),
+        )
+        for module, sides, key, minimum, maximum in modules:
+            for side in own_sides(coordinator, sides):
+                entities.append(
+                    AdjustableBedSleepNumberComfortTimerNumber(
+                        coordinator, module, side, key, minimum, maximum
+                    )
+                )
 
     sleep_number_sides = (
         own_sides(coordinator, controller.sleep_number_setting_sides) if controller else ()
@@ -1118,3 +1140,104 @@ class AdjustableBedSideStateNumber(AdjustableBedEntity, NumberEntity):
             await self.entity_description.set_fn(ctrl, self.entity_description.side, setting)
 
         await self._coordinator.async_execute_controller_command(_set_value)
+
+
+class AdjustableBedSleepNumberComfortTimerNumber(AdjustableBedEntity, NumberEntity):
+    """Native duration/countdown number for one Fuzion comfort module."""
+
+    def __init__(
+        self, coordinator: EntityRuntime, module: Module, side: str,
+        key: str, minimum: int, maximum: int,
+    ) -> None:
+        super().__init__(coordinator, CARD_CLIMATE)
+        self._module: Module = module
+        self._side = side
+        self.entity_description = named_for_side(
+            coordinator,
+            NumberEntityDescription(
+                key=f"{key}_{side}", translation_key=f"{key}_{side}", icon="mdi:timer",
+                native_min_value=minimum, native_max_value=maximum, native_step=30,
+                native_unit_of_measurement=UnitOfTime.MINUTES, mode=NumberMode.BOX,
+                device_class=NumberDeviceClass.DURATION,
+            ),
+            side,
+        )
+        self._attr_translation_key = self.entity_description.translation_key
+        self._attr_unique_id = coordinator.entity_unique_id(self.entity_description.key)
+        self._tick: TimerHandle | None = None
+        mode = CORE_CLIMATE if module == "core_climate" else FOOT_WARMER
+        self._mode_key = sided(mode, side)
+        self._remaining_key = sided(
+            THERMAL_REMAINING_TIME_MINUTES if module == "core_climate"
+            else FOOTWARMING_REMAINING_TIME_MINUTES, side
+        )
+        self._setting_key = sided(
+            THERMAL_TIMER_OPTION if module == "core_climate" else FOOTWARMING_TIMER_OPTION,
+            side,
+        )
+
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+        self.async_on_remove(
+            self._coordinator.register_controller_state_callback(self._handle_state)
+        )
+        self.async_on_remove(self._cancel_tick)
+        self._schedule_tick()
+
+    @callback
+    def _cancel_tick(self) -> None:
+        if self._tick is not None:
+            self._tick.cancel()
+            self._tick = None
+
+    @callback
+    def _schedule_tick(self) -> None:
+        self._cancel_tick()
+        now = self.hass.loop.time()
+        estimate = self._coordinator.sleep_number_comfort_runtime.snapshot(
+            self._side, self._module, now
+        )
+        if estimate.observed_at is not None and estimate.remaining_minutes > 0:
+            delay = 60 - max(0, now - estimate.observed_at) % 60
+            self._tick = self.hass.loop.call_later(delay, self._update_countdown)
+
+    @callback
+    def _update_countdown(self) -> None:
+        self._tick = None
+        self.async_write_ha_state()
+        self._schedule_tick()
+
+    @callback
+    def _handle_state(self, state: ControllerState) -> None:
+        if any(key in state for key in (self._mode_key, self._remaining_key, self._setting_key)):
+            self.async_write_ha_state()
+            self._schedule_tick()
+
+    @property
+    def native_value(self) -> float | None:
+        estimate = self._coordinator.sleep_number_comfort_runtime.snapshot(
+            self._side, self._module, self.hass.loop.time()
+        )
+        if estimate.observed_at is None:
+            return None
+        if estimate.mode != "off":
+            return float(estimate.remaining_minutes)
+        return float(estimate.staged_minutes or 0)
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        return {**self._base_attributes(), "side": self._side}
+
+    async def async_set_native_value(self, value: float) -> None:
+        if not isfinite(value) or int(value) != value:
+            raise invalid("option_unavailable")
+        minutes = int(value)
+        if minutes not in comfort_timer_durations(self._module):
+            raise invalid("option_unavailable")
+
+        async def set_duration(controller: BedController) -> None:
+            if not isinstance(controller, SleepNumberController):
+                raise invalid("option_unavailable")
+            await controller.set_comfort_timer_for_side(self._module, self._side, minutes)
+
+        await self._coordinator.async_execute_controller_command(set_duration)

@@ -2,8 +2,8 @@
 
 This patch lets Home Assistant catch up when the SleepIQ app or physical remote changes
 the bed. It applies to Fuzion beds, including Climate 360, and does not change Sleep
-Number MCR. It reuses the existing Bluetooth reads; there are no new entities or
-commands.
+Number MCR. It reuses the existing Bluetooth reads. The [comfort controls
+guide][comfort] explains how the new selectors and timer numbers use those readings.
 
 ## Configure it
 
@@ -41,3 +41,5 @@ idle check and look for the new setting. To check paired position feedback, move
 side separately with the remote and confirm that Home Assistant updates only the side
 that moved. The v5 port has automated coverage but has not been tested on a physical
 bed.
+
+[comfort]: sleep-number-comfort-controls.md

@@ -1,0 +1,45 @@
+# Sleep Number Fuzion comfort controls
+
+The Adjustable Bed integration uses Bluetooth to expose Core Climate and Foot Warmer
+controls for Sleep Number Fuzion. They use the same Home Assistant entity types as
+SleepIQ, but do not require the cloud integration. Controls appear only for supported
+modules and sides. Sleep Number MCR is unchanged.
+
+- **Core Climate** is a selector for Off and the available heating and cooling levels.
+  Cooling-only hardware does not offer heating. Heidi also offers Boost.
+- **Foot Warmer** is a selector for Off, Low, Medium, and High.
+- **Core Climate Timer** and **Foot Warmer Timer** are numbers in minutes. Editing a
+  running timer changes its remaining duration. Editing a timer while Off prepares the
+  next run without turning the module on.
+
+The countdown updates once a minute using the last successful read or acknowledged
+write. A tick does not open Bluetooth. The next successful read corrects the countdown
+if the setting changed in SleepIQ or on the remote. At estimated zero, the selector
+keeps the last reported mode until a read or an acknowledged Off command confirms it.
+See [idle refresh][idle-refresh] to enable syncing after external changes.
+
+Timer numbers show the remaining minutes even when that value is not a supported
+setting. The editable Bluetooth durations are the existing bed-supported presets: 30 or
+60 minutes, then whole hours up to 10 hours for Core Climate and 6 hours for Foot
+Warmer. Core Climate also accepts 0 to turn it off or clear a staged duration. An edit
+outside those values is rejected rather than silently rounded. If a level change is
+rejected because the remaining time is not writable, set a supported duration first. The
+integration will not silently extend the run.
+
+## Upgrade and rollback
+
+The old Fuzion `climate` entities and timer `select` entities are replaced by new
+`select` and `number` entities. No re-pairing is needed. Home Assistant Repairs can flag
+automations and scripts that reference a retired entity. Update those references,
+dashboard cards with hard-coded IDs, and any conditions that check the old states.
+
+Use `select.select_option` for the mode and `number.set_value` for the timer. For
+example, a Core Climate automation that used the `heat` HVAC mode and the `medium`
+preset should now select `heating_medium`. Use the entity IDs shown on the device page;
+paired Comfort controls have distinct IDs for each supported side.
+
+Back up Home Assistant before upgrading. To roll back after entity replacement, restore
+that backup along with the previous integration version. Reinstalling the older files
+alone does not restore retired registry entries or references.
+
+[idle-refresh]: sleep-number-idle-refresh.md

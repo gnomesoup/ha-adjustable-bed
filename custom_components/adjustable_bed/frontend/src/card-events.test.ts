@@ -152,6 +152,37 @@ function fakeTimers(): {
   };
 }
 
+test("climate timer readouts preserve countdown values outside edit bounds and steps", () => {
+  const card = new AdjustableBedCard();
+  const states = Object.fromEntries(["1", "29", "0"].map((value, index) => {
+    const entityId = `number.timer_${index}`;
+    return [entityId, {
+      entity_id: entityId,
+      state: value,
+      attributes: { min: 30, max: 360, step: 30 },
+      last_changed: "",
+      last_updated: "",
+    }];
+  }));
+  card.hass = {
+    states,
+    entities: {},
+    locale: { language: "en" },
+    language: "en",
+    themes: {},
+    formatEntityState: (state) => state.state,
+    formatEntityName: (state) => state.entity_id,
+  };
+  const moreInfoRow: unknown = Reflect.get(AdjustableBedCard.prototype, "_moreInfoRow");
+  if (typeof moreInfoRow !== "function") throw new Error("Missing more-info row renderer");
+  for (let index = 0; index < 3; index++) {
+    const row = Reflect.apply(moreInfoRow, card, [`number.timer_${index}`]);
+    expect(isTemplateResult(row)).toBe(true);
+    expect(row.values).toContain(["1", "29", "0"][index]);
+    expect(row.strings.join("")).not.toContain("<input");
+  }
+});
+
 function bedForMemory(slot: MemorySlot, stop: string): BedEntities {
   return {
     motors: [],

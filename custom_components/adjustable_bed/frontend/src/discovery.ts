@@ -68,6 +68,19 @@ const domainOf = (entityId: string): string => entityId.split(".", 1)[0];
 const keyOf = (entry: EntityRegistryDisplayEntry): string =>
   entry.translation_key ?? "";
 
+const SLEEP_NUMBER_CLIMATE_KEYS = new Set([
+  "core_climate",
+  "foot_warmer",
+  "core_climate_timer",
+  "foot_warmer_timer",
+  // Legacy Fuzion climate entities remain discoverable during migration.
+  "sleep_number_thermal_climate",
+  "thermal_timer",
+]);
+
+const isSleepNumberClimateKey = (key: string): boolean =>
+  SLEEP_NUMBER_CLIMATE_KEYS.has(key.replace(/_(left|right)$/, ""));
+
 // Where an entity sits in the card, as the integration publishes it.
 interface Placement {
   section: string;
@@ -269,7 +282,8 @@ export function bedEntitiesForDevice(
 
   for (const entry of deviceEntries) {
     const id = entry.entity_id;
-    const place = placementOf(hass, id);
+    const place = placementOf(hass, id) ??
+      (isSleepNumberClimateKey(keyOf(entry)) ? { section: "climate" } : undefined);
     if (!place || place.section === "hidden") continue;
     // Hiding the Stop declutters dashboards; the card still needs it to stop
     // what it moves.

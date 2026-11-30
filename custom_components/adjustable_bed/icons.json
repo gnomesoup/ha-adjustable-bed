@@ -1,0 +1,44 @@
+{
+  "entity": {
+    "select": {
+      "core_climate": {
+        "default": "mdi:thermometer"
+      },
+      "core_climate_left": {
+        "default": "mdi:thermometer"
+      },
+      "core_climate_right": {
+        "default": "mdi:thermometer"
+      },
+      "foot_warmer": {
+        "default": "mdi:foot-print"
+      },
+      "foot_warmer_left": {
+        "default": "mdi:foot-print"
+      },
+      "foot_warmer_right": {
+        "default": "mdi:foot-print"
+      }
+    },
+    "number": {
+      "core_climate_timer": {
+        "default": "mdi:timer-outline"
+      },
+      "core_climate_timer_left": {
+        "default": "mdi:timer-outline"
+      },
+      "core_climate_timer_right": {
+        "default": "mdi:timer-outline"
+      },
+      "foot_warmer_timer": {
+        "default": "mdi:timer-outline"
+      },
+      "foot_warmer_timer_left": {
+        "default": "mdi:timer-outline"
+      },
+      "foot_warmer_timer_right": {
+        "default": "mdi:timer-outline"
+      }
+    }
+  }
+}

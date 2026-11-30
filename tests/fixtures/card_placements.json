@@ -3208,6 +3208,12 @@
  "number:comfortfurniture_wave_level": {
   "card_section": "massage"
  },
+ "number:core_climate_timer_left": {
+  "card_section": "climate"
+ },
+ "number:core_climate_timer_right": {
+  "card_section": "climate"
+ },
  "number:dreamsense_light_seconds": {
   "card_section": "lighting"
  },
@@ -3222,6 +3228,12 @@
   "card_section": "motors",
   "card_role": "estimate",
   "card_motor": "feet"
+ },
+ "number:foot_warmer_timer_left": {
+  "card_section": "climate"
+ },
+ "number:foot_warmer_timer_right": {
+  "card_section": "climate"
  },
  "number:goodvibe_snore_count": {
   "card_section": "utility"
@@ -3595,8 +3607,20 @@
  "select:comfy_timer_selection": {
   "card_section": "utility"
  },
+ "select:core_climate_left": {
+  "card_section": "climate"
+ },
+ "select:core_climate_right": {
+  "card_section": "climate"
+ },
  "select:dreamsense_selected_side": {
   "card_section": "utility"
+ },
+ "select:foot_warmer_left": {
+  "card_section": "climate"
+ },
+ "select:foot_warmer_right": {
+  "card_section": "climate"
  },
  "select:footwarming_timer": {
   "card_section": "climate"

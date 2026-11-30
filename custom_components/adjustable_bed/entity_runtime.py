@@ -18,6 +18,7 @@ from .controller_state import ControllerState
 if TYPE_CHECKING:
     from homeassistant.config_entries import ConfigEntry
 
+    from .beds.sleep_number.comfort import SleepNumberComfortRuntime
     from .coordinator import ChildEntryView
     from .coordinator_connection import ConnectionSettings
 
@@ -66,6 +67,9 @@ class EntityRuntime(Protocol):
 
     @property
     def controller_state(self) -> ControllerState: ...
+
+    @property
+    def sleep_number_comfort_runtime(self) -> SleepNumberComfortRuntime: ...
 
     @property
     def is_connected(self) -> bool: ...
@@ -249,6 +253,10 @@ class EntityRuntimeView(ABC):
     @property
     def controller_state(self) -> ControllerState:
         return self._entity_source.controller_state
+
+    @property
+    def sleep_number_comfort_runtime(self) -> SleepNumberComfortRuntime:
+        return self._entity_source.sleep_number_comfort_runtime
 
     @property
     def is_connected(self) -> bool:

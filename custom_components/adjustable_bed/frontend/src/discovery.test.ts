@@ -949,6 +949,23 @@ test("not empty when only climate select controls exist", () => {
   expect(bedIsEmpty(bed)).toBe(false);
 });
 
+test("Sleep Number climate controls and timers are discovered with side suffixes", () => {
+  const hass = hassWith([
+    entry("select.core_l", "core_climate_left"),
+    entry("select.foot_r", "foot_warmer_right"),
+    entry("number.core_timer_l", "core_climate_timer_left"),
+    entry("number.foot_timer_r", "foot_warmer_timer_right"),
+    // Existing Fuzion keys remain supported during entity migration.
+    entry("climate.legacy", "sleep_number_thermal_climate"),
+    entry("select.legacy_timer", "thermal_timer"),
+  ]);
+  const bed = bedEntitiesForDevice(hass, "dev1");
+  expect(bed.climate.selects).toEqual(["select.core_l", "select.foot_r", "select.legacy_timer"]);
+  expect(bed.climate.numbers).toEqual(["number.core_timer_l", "number.foot_timer_r"]);
+  expect(bed.climate.entities).toEqual(["climate.legacy"]);
+  expect(bedIsEmpty(bed)).toBe(false);
+});
+
 test("fan level renders in the climate section", () => {
   const hass = hassWith([entry("number.b_fan", "fan_level")]);
   const bed = bedEntitiesForDevice(hass, "dev1");

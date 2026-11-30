@@ -9,7 +9,6 @@ from unittest.mock import AsyncMock, MagicMock, PropertyMock, call, patch
 
 import pytest
 from bleak.exc import BleakError
-from homeassistant.components.climate.const import HVACMode
 from homeassistant.const import CONF_ADDRESS, CONF_NAME, STATE_OFF, STATE_ON, STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
@@ -835,109 +834,23 @@ class TestSleepNumberEntities:
             )
             is None
         )
-        assert (
-            registry.async_get_entity_id(
-                "select",
-                DOMAIN,
-                "AA:BB:CC:DD:EE:41_thermal_timer",
-            )
-            is None
-        )
-        assert (
-            registry.async_get_entity_id(
-                "select",
-                DOMAIN,
-                "AA:BB:CC:DD:EE:41_footwarming_timer",
-            )
-            is None
-        )
-        thermal_timer_left_entity_id = registry.async_get_entity_id(
-            "select",
-            DOMAIN,
-            "AA:BB:CC:DD:EE:41_thermal_timer_left",
-        )
-        thermal_timer_right_entity_id = registry.async_get_entity_id(
-            "select",
-            DOMAIN,
-            "AA:BB:CC:DD:EE:41_thermal_timer_right",
-        )
-        footwarming_timer_left_entity_id = registry.async_get_entity_id(
-            "select",
-            DOMAIN,
-            "AA:BB:CC:DD:EE:41_footwarming_timer_left",
-        )
-        footwarming_timer_right_entity_id = registry.async_get_entity_id(
-            "select",
-            DOMAIN,
-            "AA:BB:CC:DD:EE:41_footwarming_timer_right",
-        )
-        assert thermal_timer_left_entity_id is not None
-        assert thermal_timer_right_entity_id is not None
-        assert footwarming_timer_left_entity_id is not None
-        assert footwarming_timer_right_entity_id is not None
-        assert hass.states.get(thermal_timer_left_entity_id).state == "2 hr"
-        assert hass.states.get(thermal_timer_right_entity_id).state == "2 hr"
-        assert hass.states.get(footwarming_timer_left_entity_id).state == "2 hr"
-        assert hass.states.get(footwarming_timer_right_entity_id).state == "2 hr"
+        def comfort_state(platform, key):
+            entity_id = registry.async_get_entity_id(platform, DOMAIN, f"AA:BB:CC:DD:EE:41_{key}")
+            assert entity_id is not None
+            return hass.states.get(entity_id)
 
-        assert (
-            registry.async_get_entity_id(
-                "climate",
-                DOMAIN,
-                "AA:BB:CC:DD:EE:41_sleep_number_thermal_climate",
-            )
-            is None
-        )
-        assert (
-            registry.async_get_entity_id(
-                "climate",
-                DOMAIN,
-                "AA:BB:CC:DD:EE:41_footwarming_climate",
-            )
-            is None
-        )
-        thermal_left_entity_id = registry.async_get_entity_id(
-            "climate",
-            DOMAIN,
-            "AA:BB:CC:DD:EE:41_sleep_number_thermal_climate_left",
-        )
-        thermal_right_entity_id = registry.async_get_entity_id(
-            "climate",
-            DOMAIN,
-            "AA:BB:CC:DD:EE:41_sleep_number_thermal_climate_right",
-        )
-        footwarming_left_entity_id = registry.async_get_entity_id(
-            "climate",
-            DOMAIN,
-            "AA:BB:CC:DD:EE:41_footwarming_climate_left",
-        )
-        footwarming_right_entity_id = registry.async_get_entity_id(
-            "climate",
-            DOMAIN,
-            "AA:BB:CC:DD:EE:41_footwarming_climate_right",
-        )
-        assert thermal_left_entity_id is not None
-        assert thermal_right_entity_id is not None
-        assert footwarming_left_entity_id is not None
-        assert footwarming_right_entity_id is not None
-        # The mock bed has Heidi present with heating_push_low active, so the
-        # unified thermal entity should report heating.
-        thermal_state = hass.states.get(thermal_left_entity_id)
-        assert thermal_state.state == "heat"
-        assert thermal_state.attributes["backend"] == "heidi"
-        assert thermal_state.attributes["side"] == "left"
-        assert "cool" in thermal_state.attributes["hvac_modes"]
-        assert "heat" in thermal_state.attributes["hvac_modes"]
-        # `boost` is cooling-only and must not be advertised while the
-        # entity is currently in HEAT mode, so the preset list is the base
-        # three presets here.
-        assert thermal_state.attributes["preset_modes"] == ["low", "medium", "high"]
-        thermal_right_state = hass.states.get(thermal_right_entity_id)
-        assert thermal_right_state.state == "off"
-        assert thermal_right_state.attributes["backend"] == "heidi"
-        assert thermal_right_state.attributes["side"] == "right"
-        assert hass.states.get(footwarming_left_entity_id).state == "heat"
-        assert hass.states.get(footwarming_right_entity_id).state == "off"
+        thermal = comfort_state("select", "core_climate_left")
+        assert thermal.state == "heating_low"
+        assert {"boost", "heating_medium", "cooling_medium"} <= set(thermal.attributes["options"])
+        assert comfort_state("select", "core_climate_right").state == "off"
+        assert comfort_state("select", "foot_warmer_left").state == "medium"
+        assert comfort_state("select", "foot_warmer_right").state == "off"
+        assert float(comfort_state("number", "core_climate_timer_left").state) == 120
+        assert float(comfort_state("number", "foot_warmer_timer_left").state) == 90
+        for timer_key in ("core_climate_timer", "foot_warmer_timer"):
+            assert float(comfort_state("number", f"{timer_key}_right").state) == 0
+        assert not registry.async_get_entity_id("climate", DOMAIN, "AA:BB:CC:DD:EE:41_footwarming_climate_left")
+        assert not registry.async_get_entity_id("select", DOMAIN, "AA:BB:CC:DD:EE:41_footwarming_timer_left")
 
     async def test_single_address_side_names_carry_the_side_once(
         self,
@@ -982,10 +895,10 @@ class TestSleepNumberEntities:
         registry = er.async_get(hass)
         expected = {
             ("number", "sleep_number_setting"): "Sleep Number setting",
-            ("select", "thermal_timer"): "Climate timer",
-            ("select", "footwarming_timer"): "Footwarming timer",
-            ("climate", "sleep_number_thermal_climate"): "Climate",
-            ("climate", "footwarming_climate"): "Footwarming",
+            ("number", "core_climate_timer"): "Core climate timer",
+            ("number", "foot_warmer_timer"): "Foot warmer timer",
+            ("select", "core_climate"): "Core climate",
+            ("select", "foot_warmer"): "Foot warmer",
         }
         for side, label in (("left", "Left"), ("right", "Right")):
             for (platform, base), name in expected.items():
@@ -1062,12 +975,40 @@ class TestSleepNumberEntities:
             config_entry=entry,
             suggested_object_id="sleep_number_feature_bed_sleep_number_thermal_climate",
         )
+        # The old unsuffixed rows are aliases for the configured left side.
+        # Their replacement rows must exist before the sweep retires them.
+        for domain, unique_id in (
+            ("select", "AA:BB:CC:DD:EE:42_core_climate_left"),
+            ("select", "AA:BB:CC:DD:EE:42_foot_warmer_left"),
+            ("number", "AA:BB:CC:DD:EE:42_core_climate_timer_left"),
+            ("number", "AA:BB:CC:DD:EE:42_foot_warmer_timer_left"),
+        ):
+            registry.async_get_or_create(
+                domain,
+                DOMAIN,
+                unique_id,
+                config_entry=entry,
+                disabled_by=er.RegistryEntryDisabler.USER,
+            )
         registry.async_get_or_create(
             "climate",
             DOMAIN,
             "AA:BB:CC:DD:EE:42_footwarming_climate",
             config_entry=entry,
             suggested_object_id="sleep_number_feature_bed_footwarming_climate",
+        )
+        # The right-side legacy rows retire once their own replacements build.
+        registry.async_get_or_create(
+            "climate",
+            DOMAIN,
+            "AA:BB:CC:DD:EE:42_sleep_number_thermal_climate_right",
+            config_entry=entry,
+        )
+        registry.async_get_or_create(
+            "select",
+            DOMAIN,
+            "AA:BB:CC:DD:EE:42_thermal_timer_right",
+            config_entry=entry,
         )
 
         await hass.config_entries.async_setup(entry.entry_id)
@@ -1101,14 +1042,26 @@ class TestSleepNumberEntities:
             registry.async_get_entity_id("climate", DOMAIN, "AA:BB:CC:DD:EE:42_footwarming_climate")
             is None
         )
+        assert registry.async_get_entity_id(
+            "climate", DOMAIN, "AA:BB:CC:DD:EE:42_sleep_number_thermal_climate_right"
+        ) is None
+        assert registry.async_get_entity_id(
+            "select", DOMAIN, "AA:BB:CC:DD:EE:42_thermal_timer_right"
+        ) is None
+        assert registry.async_get_entity_id(
+            "select", DOMAIN, "AA:BB:CC:DD:EE:42_core_climate_right"
+        ) is not None
+        assert registry.async_get_entity_id(
+            "number", DOMAIN, "AA:BB:CC:DD:EE:42_core_climate_timer_right"
+        ) is not None
 
-    async def test_sleep_number_thermal_climate_resume_uses_cached_side_preset(
+    async def test_sleep_number_core_climate_select_sets_only_the_requested_side(
         self,
         hass: HomeAssistant,
         mock_coordinator_connected,
         enable_custom_integrations,
     ) -> None:
-        """Turning a split thermal climate on should reuse the cached side resume preset."""
+        """The Core Climate selector addresses only the requested side."""
         del mock_coordinator_connected, enable_custom_integrations
         entry = MockConfigEntry(
             domain=DOMAIN,
@@ -1134,29 +1087,17 @@ class TestSleepNumberEntities:
         from homeassistant.helpers import entity_registry as er
 
         registry = er.async_get(hass)
-        thermal_right_entity_id = registry.async_get_entity_id(
-            "climate",
-            DOMAIN,
-            "AA:BB:CC:DD:EE:41_sleep_number_thermal_climate_right",
-        )
-        assert thermal_right_entity_id is not None
-        assert hass.states.get(thermal_right_entity_id).state == "off"
+        right = registry.async_get_entity_id("select", DOMAIN, "AA:BB:CC:DD:EE:41_core_climate_right")
+        left = registry.async_get_entity_id("select", DOMAIN, "AA:BB:CC:DD:EE:41_core_climate_left")
+        assert left is not None and right is not None
+        assert hass.states.get(right).state == "off"
 
         await hass.services.async_call(
-            "climate",
-            "set_hvac_mode",
-            {
-                "entity_id": thermal_right_entity_id,
-                "hvac_mode": HVACMode.COOL,
-            },
-            blocking=True,
+            "select", "select_option", {"entity_id": right, "option": "cooling_low"}, blocking=True
         )
         await hass.async_block_till_done()
-
-        thermal_right_state = hass.states.get(thermal_right_entity_id)
-        assert thermal_right_state is not None
-        assert thermal_right_state.state == "cool"
-        assert thermal_right_state.attributes["preset_mode"] == "low"
+        assert hass.states.get(right).state == "cooling_low"
+        assert hass.states.get(left).state == "heating_low"
 
     async def test_sleep_number_mcr_entities_include_split_firmness_and_presets(
         self,

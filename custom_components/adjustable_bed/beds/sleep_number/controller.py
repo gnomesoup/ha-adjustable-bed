@@ -74,6 +74,12 @@ from ..entity_specs import (
     build_position_number_spec,
 )
 from .auth import async_read_sleep_number_session
+from .comfort import (
+    FOOTWARMING_TIMER_DURATIONS,
+    THERMAL_TIMER_DURATIONS,
+    comfort_timer_durations,
+)
+from .comfort import Module as ComfortModule
 from .commands import (
     COMMANDS,
     SleepNumberActions,
@@ -83,7 +89,13 @@ from .commands import (
 )
 from .entities import action, automatic_light
 from .link import ReplyTimeout, SleepIQLink, finish_frame
-from .state_keys import AUTO_LIGHT, PRIVACY, RESPONSIVE_AIR
+from .state_keys import (
+    AUTO_LIGHT,
+    CORE_CLIMATE,
+    FOOT_WARMER,
+    PRIVACY,
+    RESPONSIVE_AIR,
+)
 
 if TYPE_CHECKING:
     from ...coordinator import AdjustableBedCoordinator
@@ -121,9 +133,9 @@ _SLEEP_NUMBER_LIGHT_TIMER_OPTIONS = (0, 15, 30, 45, 60, 120, 180)
 _SLEEP_NUMBER_DEFAULT_LIGHT_TIMER_MINUTES = 15
 # Thermal timer options match the SleepIQ app's FuzionCoolingCapability and
 # FuzionCoreTemperatureCapability: 30 min through 10 hours.
-_SLEEP_NUMBER_THERMAL_TIMER_OPTIONS = (30, 60, 120, 180, 240, 300, 360, 420, 480, 540, 600)
+_SLEEP_NUMBER_THERMAL_TIMER_OPTIONS = THERMAL_TIMER_DURATIONS
 # Footwarming caps at 6 hours per the SleepIQ app's FuzionFootwarmingCapability.
-_SLEEP_NUMBER_FOOTWARMING_TIMER_OPTIONS = (30, 60, 120, 180, 240, 300, 360)
+_SLEEP_NUMBER_FOOTWARMING_TIMER_OPTIONS = FOOTWARMING_TIMER_DURATIONS
 _SLEEP_NUMBER_DEFAULT_THERMAL_TIMER_MINUTES = 120
 _SLEEP_NUMBER_BED_PRESENCE_QUERY_SIDES = (
     SLEEP_NUMBER_VARIANT_LEFT,
@@ -779,6 +791,18 @@ class SleepNumberController(BedController, SleepNumberActions):
         """Return the native increment used for Sleep Number firmness."""
         return _SLEEP_NUMBER_SLEEP_SETTING_STEP
 
+    def core_climate_options_for_side(self, side: str) -> list[str]:
+        """Options supported by the side's active core/cooling module."""
+        normalized = self._require_side(side)
+        if self._heidi_states[normalized].present:
+            return [
+                "off", "heating_low", "heating_medium", "heating_high",
+                "cooling_low", "cooling_medium", "cooling_high", "boost",
+            ]
+        if self._frosty_states[normalized].present:
+            return ["off", "cooling_low", "cooling_medium", "cooling_high"]
+        return []
+
     @property
     def supports_footwarming_climate(self) -> bool:
         """Return True when footwarming is present on the connected bed."""
@@ -1426,6 +1450,62 @@ class SleepNumberController(BedController, SleepNumberActions):
             selected_timer_minutes=timer_minutes if normalized != "off" else None,
         )
 
+    async def set_comfort_mode_for_side(self, module: ComfortModule, side: str, option: str) -> None:
+        """Set a native Fuzion comfort selector option for one side."""
+        normalized = self._require_side(side)
+        value = option.strip().lower()
+        if module == "foot_warmer":
+            if normalized not in self.footwarming_climate_sides:
+                raise ValueError("No foot warmer on this side")
+            if value not in ("off", "low", "medium", "high"):
+                raise ValueError(f"Unsupported foot warmer mode: {option}")
+            if value == "off":
+                await self.turn_footwarming_off_for_side(normalized)
+                return
+            current = await self.read_footwarming_state_for_side(normalized)
+            if current["level"] == value:
+                return
+            timer = self._comfort_duration_for_mode_change(
+                module, normalized, current["level"], current["remaining_time_minutes"]
+            )
+            await self._send_footwarming_settings_for_side(normalized, value, timer_minutes=timer)
+            return
+
+        if value not in self.core_climate_options_for_side(normalized):
+            raise ValueError(f"Unsupported core climate mode: {option}")
+        if value == "off":
+            await self.turn_thermal_off_for_side(normalized)
+            return
+        current = await self.read_thermal_state_for_side(normalized)
+        backend = self._thermal_backend_for_side(normalized)
+        if backend == _THERMAL_BACKEND_HEIDI:
+            if value.startswith("heating_"):
+                raw_mode = _HEIDI_HEATING_PRESET_TO_MODE[value.removeprefix("heating_")]
+            else:
+                raw_mode = _HEIDI_COOLING_PRESET_TO_MODE[value.removeprefix("cooling_")]
+            send = self._send_heidi_mode_for_side
+        else:
+            raw_mode = _FROSTY_COOLING_PRESET_TO_MODE[value.removeprefix("cooling_")]
+            send = self._send_frosty_mode_for_side
+        if current["mode"] == raw_mode:
+            return
+        timer = self._comfort_duration_for_mode_change(
+            module, normalized, current["mode"], current["remaining_time_minutes"]
+        )
+        await send(normalized, raw_mode, timer_minutes=timer)
+
+    def _comfort_duration_for_mode_change(
+        self, module: ComfortModule, side: str, mode: str, remaining: int
+    ) -> int:
+        if mode == "off":
+            state = self._coordinator.sleep_number_comfort_runtime.snapshot(
+                side, module, asyncio.get_running_loop().time()
+            )
+            return state.staged_minutes or (240 if module == "core_climate" else 120)
+        if remaining <= 0 or remaining not in comfort_timer_durations(module):
+            raise ValueError(f"Cannot preserve the unverified remaining duration ({remaining} min)")
+        return remaining
+
     async def set_footwarming_preset(self, preset: str) -> None:
         """Set the footwarming level for the configured side.
 
@@ -1704,6 +1784,49 @@ class SleepNumberController(BedController, SleepNumberActions):
         if backend is None:
             return
         await self.set_thermal_preset_for_side(normalized_side, "off")
+
+    async def set_comfort_timer_for_side(
+        self, module: ComfortModule, side: str, minutes: int
+    ) -> None:
+        """Set or stage a timer without trusting stale cached active state."""
+        normalized = self._require_side(side)
+        if module not in ("core_climate", "foot_warmer"):
+            raise ValueError(f"Unsupported Sleep Number comfort module: {module}")
+        if minutes not in comfort_timer_durations(module):
+            raise ValueError(f"Unsupported verified Sleep Number duration: {minutes}")
+        if module == "core_climate":
+            if not self.core_climate_options_for_side(normalized):
+                raise ValueError("No climate module on this side")
+            observed = await self.read_thermal_state_for_side(normalized)
+            if minutes == 0:
+                if observed["mode"] != "off":
+                    await self.turn_thermal_off_for_side(normalized)
+                self._coordinator.sleep_number_comfort_runtime.stage(normalized, module, None)
+                self._publish_thermal_state_for_side(normalized)
+                return
+            if observed["mode"] == "off":
+                self._coordinator.sleep_number_comfort_runtime.stage(
+                    normalized, module, minutes
+                )
+                self._heidi_states[normalized].timer_minutes = minutes
+                self._frosty_states[normalized].timer_minutes = minutes
+                self._publish_thermal_state_for_side(normalized)
+                return
+            await self.set_thermal_timer_for_side(
+                normalized, self._format_thermal_timer_option(minutes)
+            )
+            return
+        if normalized not in self.footwarming_climate_sides:
+            raise ValueError("No foot warmer on this side")
+        observed_warming = await self.read_footwarming_state_for_side(normalized)
+        if observed_warming["level"] == "off":
+            self._coordinator.sleep_number_comfort_runtime.stage(normalized, module, minutes)
+            self._footwarming_states[normalized].timer_minutes = minutes
+            self._publish_footwarming_state_for_side(normalized)
+            return
+        await self.set_footwarming_timer_for_side(
+            normalized, self._format_thermal_timer_option(minutes)
+        )
 
     async def set_thermal_timer(self, timer_option: str) -> None:
         """Update the cooling/heating timer on the active backend.
@@ -2034,6 +2157,10 @@ class SleepNumberController(BedController, SleepNumberActions):
         state.level = level
         state.remaining_minutes = remaining_minutes
         state.total_remaining_minutes = total_remaining_minutes
+        self._coordinator.sleep_number_comfort_runtime.observe(
+            normalized_side, "foot_warmer", mode=level,
+            remaining_minutes=remaining_minutes, now=asyncio.get_running_loop().time(),
+        )
         if selected_timer_minutes is not None:
             state.timer_minutes = selected_timer_minutes
         if level != "off":
@@ -2062,6 +2189,7 @@ class SleepNumberController(BedController, SleepNumberActions):
             unsided=own_side,
         )
         updates += sided_updates(FOOTWARMING_LEVEL, normalized_side, state.level, unsided=own_side)
+        updates += sided_updates(FOOT_WARMER, normalized_side, state.level, unsided=own_side)
         updates += sided_updates(
             FOOTWARMING_REMAINING_TIME_MINUTES,
             normalized_side,
@@ -2134,6 +2262,10 @@ class SleepNumberController(BedController, SleepNumberActions):
         state = self._frosty_states[normalized_side]
         state.mode = mode
         state.remaining_minutes = remaining_minutes
+        self._coordinator.sleep_number_comfort_runtime.observe(
+            normalized_side, "core_climate", mode=mode,
+            remaining_minutes=remaining_minutes, now=asyncio.get_running_loop().time(),
+        )
         if selected_timer_minutes is not None:
             state.timer_minutes = selected_timer_minutes
         if mode != "off":
@@ -2208,6 +2340,10 @@ class SleepNumberController(BedController, SleepNumberActions):
         state = self._heidi_states[normalized_side]
         state.mode = mode
         state.remaining_minutes = remaining_minutes
+        self._coordinator.sleep_number_comfort_runtime.observe(
+            normalized_side, "core_climate", mode=mode,
+            remaining_minutes=remaining_minutes, now=asyncio.get_running_loop().time(),
+        )
         if selected_timer_minutes is not None:
             state.timer_minutes = selected_timer_minutes
         if mode != "off":
@@ -2280,6 +2416,17 @@ class SleepNumberController(BedController, SleepNumberActions):
         updates += sided_updates(
             THERMAL_RESUME_PRESET_HEAT, normalized_side, resume_preset_heat, unsided=own_side
         )
+        core_mode = state["mode"]
+        if core_mode == "off":
+            comfort_mode = "off"
+        elif core_mode in _HEIDI_MODE_TO_HEATING_PRESET:
+            comfort_mode = f"heating_{_HEIDI_MODE_TO_HEATING_PRESET[core_mode]}"
+        elif core_mode in _HEIDI_MODE_TO_COOLING_PRESET:
+            cooling = _HEIDI_MODE_TO_COOLING_PRESET[core_mode]
+            comfort_mode = "boost" if cooling == "boost" else f"cooling_{cooling}"
+        else:
+            comfort_mode = "off"
+        updates += sided_updates(CORE_CLIMATE, normalized_side, comfort_mode, unsided=own_side)
         updates += sided_updates(THERMAL_MODE, normalized_side, state["mode"], unsided=own_side)
         updates += sided_updates(
             THERMAL_REMAINING_TIME_MINUTES,

@@ -27,6 +27,11 @@ from homeassistant.helpers.entity import Entity
 
 from custom_components.adjustable_bed.beds.base import BedController
 from custom_components.adjustable_bed.beds.entity_specs import MotorControlSpec, ProductButtonSpec
+from custom_components.adjustable_bed.beds.sleep_number.comfort import Module
+from custom_components.adjustable_bed.beds.sleep_number.state_keys import (
+    CORE_CLIMATE,
+    FOOT_WARMER,
+)
 from custom_components.adjustable_bed.beds.sleeptracker import protocol as sleeptracker_protocol
 from custom_components.adjustable_bed.binary_sensor import (
     BINARY_SENSOR_DESCRIPTIONS,
@@ -51,6 +56,7 @@ from custom_components.adjustable_bed.climate import (
     _build_side_footwarming_climate_description,
     _build_side_thermal_climate_description,
 )
+from custom_components.adjustable_bed.controller_state import sided
 from custom_components.adjustable_bed.cover import (
     COVER_DESCRIPTIONS,
     AdjustableBedCover,
@@ -76,6 +82,7 @@ from custom_components.adjustable_bed.number import (
     AdjustableBedMassageNumber,
     AdjustableBedPositionNumber,
     AdjustableBedSideStateNumber,
+    AdjustableBedSleepNumberComfortTimerNumber,
     AdjustableBedSleepNumberSettingNumber,
     PairedBedCombinedPositionNumber,
     _build_position_description,
@@ -103,6 +110,7 @@ from custom_components.adjustable_bed.select import (
     AdjustableBedControllerStateSelect,
     AdjustableBedMassageTimerSelect,
     AdjustableBedSideStateSelect,
+    AdjustableBedSideStateSelectDescription,
 )
 from custom_components.adjustable_bed.sensor import (
     MASSAGE_SENSOR_DESCRIPTIONS,
@@ -393,6 +401,14 @@ def description_entities() -> list[Entity]:
     runtime = _runtime()
     sides = ("left", "right")
     presence = BINARY_SENSOR_DESCRIPTIONS[1]
+    comfort_timers: tuple[tuple[Module, str, int, int], ...] = (
+        ("core_climate", "core_climate_timer", 0, 600),
+        ("foot_warmer", "foot_warmer_timer", 30, 360),
+    )
+
+    async def noop(controller: BedController, side: str, value: str) -> None:
+        return None
+
     return [
         *(AdjustableBedButton(runtime, description) for description in BUTTON_DESCRIPTIONS),
         *(PairedBedCombinedButton(runtime, description) for description in BUTTON_DESCRIPTIONS),
@@ -416,6 +432,37 @@ def description_entities() -> list[Entity]:
         *(AdjustableBedMassageNumber(runtime, d) for d in MASSAGE_NUMBER_DESCRIPTIONS),
         *(AdjustableBedLevelNumber(runtime, d) for d in (LIGHT_LEVEL_DESCRIPTION, FAN_LEVEL_DESCRIPTION)),
         AdjustableBedSleepNumberSettingNumber(runtime, SLEEP_NUMBER_SETTING_DESCRIPTION),
+        *(
+            AdjustableBedSleepNumberComfortTimerNumber(
+                runtime, module, side, key, minimum, maximum
+            )
+            for module, key, minimum, maximum in comfort_timers
+            for side in sides
+        ),
+        *(
+            AdjustableBedSideStateSelect(
+                runtime,
+                AdjustableBedSideStateSelectDescription(
+                    key=f"{module}_{side}",
+                    translation_key=f"{module}_{side}",
+                    icon=icon,
+                    state_key=sided(state_key, side),
+                    select_fn=noop,
+                    side=side,
+                ),
+                options,
+            )
+            for module, state_key, icon, options in (
+                (
+                    "core_climate",
+                    CORE_CLIMATE,
+                    "mdi:thermometer-lines",
+                    ["off", "heating_low"],
+                ),
+                ("foot_warmer", FOOT_WARMER, "mdi:shoe-print", ["off", "low"]),
+            )
+            for side in sides
+        ),
         *(
             AdjustableBedSideStateNumber(runtime, d)
             for d in (SLEEP_NUMBER_SETTING_LEFT_DESCRIPTION, SLEEP_NUMBER_SETTING_RIGHT_DESCRIPTION)

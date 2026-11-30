@@ -36,6 +36,7 @@ from .bed_traits import (
     reads_positions,
     store_read_positions,
 )
+from .beds.sleep_number.comfort import SleepNumberComfortRuntime
 from .beds.vibradorm.app_state import (
     ControlType,
     VibradormAppSessionIntent,
@@ -502,6 +503,8 @@ class AdjustableBedCoordinator(
         # CB35 autonomous presets can outlive the connection-scoped controller.
         self.okin_cb35_preset_started_at: float | None = None
         self._controller_state = ControllerState()
+        # Fuzion observations/staged durations outlive connection-scoped controllers.
+        self.sleep_number_comfort_runtime = SleepNumberComfortRuntime()
         # App command source belongs to this physical bed, beyond one BLE link.
         self.rize_home_source: Literal["button", "speak"] = "button"
         self.starcode_app_retained_state: RetainedAppState | None = None
@@ -1854,6 +1857,7 @@ class AdjustableBedCoordinator(
     async def async_shutdown(self) -> None:
         """Stop background tasks and disconnect the coordinator."""
         self._shutting_down = True
+        self.sleep_number_comfort_runtime.clear()
         self._cancel_diagnostic_polling()
         self._pending_capability_reload = False
         try:

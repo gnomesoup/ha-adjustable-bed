@@ -15,6 +15,9 @@ from homeassistant.core import HomeAssistant, callback
 
 from .beds.entity_specs import ControllerSelectSpec
 from .beds.octo.runtime import octo_controls_locked
+from .beds.sleep_number.comfort import Module
+from .beds.sleep_number.controller import SleepNumberController
+from .beds.sleep_number.state_keys import CORE_CLIMATE, FOOT_WARMER
 from .card import CARD_CLIMATE, CARD_LIGHTING, CARD_MASSAGE_TIMER, CardPlacement
 from .controller_state import ControllerState, StateKey, sided
 from .entity import AdjustableBedEntity
@@ -37,6 +40,14 @@ if TYPE_CHECKING:
     from .beds.base import BedController
 
 _LOGGER = logging.getLogger(__name__)
+
+
+async def _set_comfort_mode(
+    module: Module, controller: BedController, side: str, option: str
+) -> None:
+    if not isinstance(controller, SleepNumberController):
+        raise invalid("option_unavailable")
+    await controller.set_comfort_mode_for_side(module, side, option)
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -200,6 +211,35 @@ def _select_entities_for(hass: HomeAssistant, coordinator: EntityRuntime) -> lis
             )
 
     if controller is not None:
+        if isinstance(controller, SleepNumberController):
+            for side in own_sides(coordinator, controller.thermal_climate_sides):
+                options = controller.core_climate_options_for_side(side)
+                description = AdjustableBedSideStateSelectDescription(
+                    key=f"core_climate_{side}",
+                    translation_key=f"core_climate_{side}",
+                    icon="mdi:thermometer-lines",
+                    state_key=sided(CORE_CLIMATE, side),
+                    select_fn=partial(_set_comfort_mode, "core_climate"),
+                    side=side,
+                )
+                entities.append(AdjustableBedSideStateSelect(
+                    coordinator, named_for_side(coordinator, description, side), options
+                ))
+            for side in own_sides(coordinator, controller.footwarming_climate_sides):
+                description = AdjustableBedSideStateSelectDescription(
+                    key=f"foot_warmer_{side}",
+                    translation_key=f"foot_warmer_{side}",
+                    icon="mdi:shoe-print",
+                    state_key=sided(FOOT_WARMER, side),
+                    select_fn=partial(_set_comfort_mode, "foot_warmer"),
+                    side=side,
+                )
+                entities.append(
+                    AdjustableBedSideStateSelect(
+                        coordinator, named_for_side(coordinator, description, side),
+                        ["off", "low", "medium", "high"],
+                    )
+                )
         if LIGHT_TIMER_DESCRIPTION.is_supported(controller):
             timer_options = LIGHT_TIMER_DESCRIPTION.options_fn(controller)
             if timer_options:
@@ -223,7 +263,11 @@ def _select_entities_for(hass: HomeAssistant, coordinator: EntityRuntime) -> lis
         thermal_timer_options = list(
             THERMAL_TIMER_DESCRIPTION.options_fn(controller)
         )
-        thermal_sides = own_sides(coordinator, controller.thermal_climate_sides)
+        thermal_sides = (
+            ()
+            if isinstance(controller, SleepNumberController)
+            else own_sides(coordinator, controller.thermal_climate_sides)
+        )
         if thermal_sides and thermal_timer_options:
             _LOGGER.debug(
                 "Setting up side-specific thermal timer selects for %s (sides: %s, options: %s)",
@@ -244,7 +288,10 @@ def _select_entities_for(hass: HomeAssistant, coordinator: EntityRuntime) -> lis
                         thermal_timer_options,
                     )
                 )
-        elif THERMAL_TIMER_DESCRIPTION.is_supported(controller):
+        elif (
+            not isinstance(controller, SleepNumberController)
+            and THERMAL_TIMER_DESCRIPTION.is_supported(controller)
+        ):
             if thermal_timer_options:
                 _LOGGER.debug(
                     "Setting up %s select for %s (options: %s)",
@@ -263,7 +310,11 @@ def _select_entities_for(hass: HomeAssistant, coordinator: EntityRuntime) -> lis
         footwarming_timer_options = list(
             FOOTWARMING_TIMER_DESCRIPTION.options_fn(controller)
         )
-        footwarming_sides = own_sides(coordinator, controller.footwarming_climate_sides)
+        footwarming_sides = (
+            ()
+            if isinstance(controller, SleepNumberController)
+            else own_sides(coordinator, controller.footwarming_climate_sides)
+        )
         if footwarming_sides and footwarming_timer_options:
             _LOGGER.debug(
                 "Setting up side-specific footwarming timer selects for %s (sides: %s, options: %s)",
@@ -284,7 +335,10 @@ def _select_entities_for(hass: HomeAssistant, coordinator: EntityRuntime) -> lis
                         footwarming_timer_options,
                     )
                 )
-        elif FOOTWARMING_TIMER_DESCRIPTION.is_supported(controller):
+        elif (
+            not isinstance(controller, SleepNumberController)
+            and FOOTWARMING_TIMER_DESCRIPTION.is_supported(controller)
+        ):
             if footwarming_timer_options:
                 _LOGGER.debug(
                     "Setting up %s select for %s (options: %s)",
