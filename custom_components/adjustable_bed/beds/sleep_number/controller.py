@@ -796,9 +796,10 @@ class SleepNumberController(BedController, SleepNumberActions):
         """Options supported by the side's active core/cooling module."""
         normalized = self._require_side(side)
         if self._heidi_states[normalized].present:
+            # Heidi presence alone does not prove that a bed supports Boost.
             return [
                 "off", "heating_low", "heating_medium", "heating_high",
-                "cooling_low", "cooling_medium", "cooling_high", "boost",
+                "cooling_low", "cooling_medium", "cooling_high",
             ]
         if self._frosty_states[normalized].present:
             return ["off", "cooling_low", "cooling_medium", "cooling_high"]
@@ -2424,7 +2425,8 @@ class SleepNumberController(BedController, SleepNumberActions):
             comfort_mode = f"heating_{_HEIDI_MODE_TO_HEATING_PRESET[core_mode]}"
         elif core_mode in _HEIDI_MODE_TO_COOLING_PRESET:
             cooling = _HEIDI_MODE_TO_COOLING_PRESET[core_mode]
-            comfort_mode = "boost" if cooling == "boost" else f"cooling_{cooling}"
+            # Preserve the raw mode below, but do not report it as regular High.
+            comfort_mode = None if cooling == "boost" else f"cooling_{cooling}"
         else:
             comfort_mode = "off"
         updates += sided_updates(CORE_CLIMATE, normalized_side, comfort_mode, unsided=own_side)

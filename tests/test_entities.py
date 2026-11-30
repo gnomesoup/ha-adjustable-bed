@@ -841,7 +841,10 @@ class TestSleepNumberEntities:
 
         thermal = comfort_state("select", "core_climate_left")
         assert thermal.state == "heating_low"
-        assert {"boost", "heating_medium", "cooling_medium"} <= set(thermal.attributes["options"])
+        assert thermal.attributes["options"] == [
+            "off", "heating_low", "heating_medium", "heating_high",
+            "cooling_low", "cooling_medium", "cooling_high",
+        ]
         assert comfort_state("select", "core_climate_right").state == "off"
         assert comfort_state("select", "foot_warmer_left").state == "medium"
         assert comfort_state("select", "foot_warmer_right").state == "off"

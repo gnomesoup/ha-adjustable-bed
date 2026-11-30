@@ -6,9 +6,9 @@ SleepIQ, but do not require the cloud integration. Controls appear only for supp
 modules and sides. Sleep Number MCR is unchanged.
 
 - **Core Climate** is a selector for Off and the available heating and cooling levels.
-  Cooling-only hardware does not offer heating. Heidi also offers Boost, a separate
-  high-cooling mode (`cooling_push_high`), not the regular High cooling setting
-  (`cooling_pull_high`). Boost uses the same Core Climate Timer.
+  Cooling-only hardware does not offer heating. The selector does not offer Boost:
+  discovering a Heidi module does not confirm that the bed supports that mode. Regular
+  High cooling remains available.
 - **Foot Warmer** is a selector for Off, Low, Medium, and High.
 - **Core Climate Timer** and **Foot Warmer Timer** are number sliders in minutes.
   Editing a running timer changes its remaining duration. Editing a timer while Off

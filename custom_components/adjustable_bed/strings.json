@@ -6318,8 +6318,7 @@
           "heating_high": "Heating high",
           "cooling_low": "Cooling low",
           "cooling_medium": "Cooling medium",
-          "cooling_high": "Cooling high",
-          "boost": "Boost"
+          "cooling_high": "Cooling high"
         }
       },
       "core_climate_left": {
@@ -6331,8 +6330,7 @@
           "heating_high": "Heating high",
           "cooling_low": "Cooling low",
           "cooling_medium": "Cooling medium",
-          "cooling_high": "Cooling high",
-          "boost": "Boost"
+          "cooling_high": "Cooling high"
         }
       },
       "core_climate_right": {
@@ -6344,8 +6342,7 @@
           "heating_high": "Heating high",
           "cooling_low": "Cooling low",
           "cooling_medium": "Cooling medium",
-          "cooling_high": "Cooling high",
-          "boost": "Boost"
+          "cooling_high": "Cooling high"
         }
       },
       "foot_warmer": {

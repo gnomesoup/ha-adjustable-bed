@@ -77,6 +77,19 @@ async def test_active_core_level_edit_rounds_to_nearest_allowed_duration(remaini
     )
 
 
+async def test_core_climate_selector_rejects_boost_without_contacting_the_bed() -> None:
+    controller = SleepNumberController(MagicMock())
+    controller._heidi_states["left"].present = True
+    controller.read_thermal_state_for_side = AsyncMock()
+    controller._send_heidi_mode_for_side = AsyncMock()
+
+    with pytest.raises(ValueError, match="Unsupported core climate mode: boost"):
+        await controller.set_comfort_mode_for_side("core_climate", "left", "boost")
+
+    controller.read_thermal_state_for_side.assert_not_awaited()
+    controller._send_heidi_mode_for_side.assert_not_awaited()
+
+
 async def test_active_foot_warmer_level_edit_rounds_with_its_own_duration_limit() -> None:
     controller = SleepNumberController(MagicMock())
     controller._footwarming_states["right"].present = True
