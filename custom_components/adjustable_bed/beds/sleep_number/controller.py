@@ -1502,9 +1502,11 @@ class SleepNumberController(BedController, SleepNumberActions):
                 side, module, asyncio.get_running_loop().time()
             )
             return state.staged_minutes or (240 if module == "core_climate" else 120)
-        if remaining <= 0 or remaining not in comfort_timer_durations(module):
-            raise ValueError(f"Cannot preserve the unverified remaining duration ({remaining} min)")
-        return remaining
+        if remaining <= 0:
+            raise ValueError("Cannot change the level with no time remaining; set a new timer first")
+        # Zero is an Off command, not a valid duration for an active level.
+        durations = (minutes for minutes in comfort_timer_durations(module) if minutes > 0)
+        return min(durations, key=lambda minutes: (abs(minutes - remaining), minutes))
 
     async def set_footwarming_preset(self, preset: str) -> None:
         """Set the footwarming level for the configured side.

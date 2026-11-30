@@ -59,17 +59,46 @@ async def test_timer_rejects_unverified_duration_before_read_or_write() -> None:
     controller.read_thermal_state_for_side.assert_not_awaited()
 
 
-async def test_active_level_edit_refuses_unverified_remainder_without_write() -> None:
-    coordinator = MagicMock()
-    coordinator.sleep_number_comfort_runtime = SleepNumberComfortRuntime()
-    controller = SleepNumberController(coordinator)
+@pytest.mark.parametrize(("remaining", "expected"), [(1, 30), (29, 30), (45, 30), (46, 60), (60, 60)])
+async def test_active_core_level_edit_rounds_to_nearest_allowed_duration(remaining, expected) -> None:
+    controller = SleepNumberController(MagicMock())
     controller._heidi_states["left"].present = True
     controller.read_thermal_state_for_side = AsyncMock(return_value={
-        "mode": "heating_push_low", "remaining_time_minutes": 29,
+        "mode": "heating_push_low", "remaining_time_minutes": remaining,
     })
     controller._send_heidi_mode_for_side = AsyncMock()
 
-    with pytest.raises(ValueError, match="Cannot preserve the unverified remaining duration"):
+    await controller.set_comfort_mode_for_side("core_climate", "left", "heating_high")
+
+    controller._send_heidi_mode_for_side.assert_awaited_once_with(
+        "left", "heating_push_high", timer_minutes=expected
+    )
+
+
+async def test_active_foot_warmer_level_edit_rounds_with_its_own_duration_limit() -> None:
+    controller = SleepNumberController(MagicMock())
+    controller._footwarming_states["right"].present = True
+    controller.read_footwarming_state_for_side = AsyncMock(return_value={
+        "level": "low", "remaining_time_minutes": 390,
+    })
+    controller._send_footwarming_settings_for_side = AsyncMock()
+
+    await controller.set_comfort_mode_for_side("foot_warmer", "right", "high")
+
+    controller._send_footwarming_settings_for_side.assert_awaited_once_with(
+        "right", "high", timer_minutes=360
+    )
+
+
+async def test_active_level_edit_does_not_restart_at_zero() -> None:
+    controller = SleepNumberController(MagicMock())
+    controller._heidi_states["left"].present = True
+    controller.read_thermal_state_for_side = AsyncMock(return_value={
+        "mode": "heating_push_low", "remaining_time_minutes": 0,
+    })
+    controller._send_heidi_mode_for_side = AsyncMock()
+
+    with pytest.raises(ValueError, match="no time remaining"):
         await controller.set_comfort_mode_for_side("core_climate", "left", "heating_high")
 
     controller._send_heidi_mode_for_side.assert_not_awaited()

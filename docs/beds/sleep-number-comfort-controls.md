@@ -22,9 +22,10 @@ Timer numbers show the remaining minutes even when that value is not a supported
 setting. The editable Bluetooth durations are the existing bed-supported presets: 30 or
 60 minutes, then whole hours up to 10 hours for Core Climate and 6 hours for Foot
 Warmer. Core Climate also accepts 0 to turn it off or clear a staged duration. An edit
-outside those values is rejected rather than silently rounded. If a level change is
-rejected because the remaining time is not writable, set a supported duration first. The
-integration will not silently extend the run.
+outside those values is rejected. When you change levels during a run, the remaining
+time is rounded to the nearest supported positive duration, with ties rounded down. For
+example, 29 minutes becomes 30 and 45 becomes 30. This may shorten or extend the run. If
+the bed reports zero remaining, a level change won't restart it; set a new timer first.
 
 ## Upgrade and rollback
 
